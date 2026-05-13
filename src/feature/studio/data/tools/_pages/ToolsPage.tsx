@@ -27,6 +27,7 @@ import {
   REGISTRATION_STATUS_CONFIG,
   REGISTRATION_STATUS_OPTIONS,
   HEALTH_STATUS_CONFIG,
+  AUTH_STATUS_CONFIG,
 } from "../_constants/registrationStatusConfigs";
 import { formatDate } from "@/shared/utils/formatDate";
 import { useQueryParam } from "@/shared/hooks/useQueryParams";
@@ -209,6 +210,7 @@ export default function ToolsPage() {
                   <TableHead>도구 이름</TableHead>
                   <TableHead className="text-center">사용자 ID</TableHead>
                   <TableHead className="text-center">등록 상태</TableHead>
+                  <TableHead className="text-center">인증 상태</TableHead>
                   <TableHead className="text-center">헬스 상태</TableHead>
                   <TableHead className="text-center">활성화</TableHead>
                   <TableHead className="text-center">생성 시간</TableHead>
@@ -219,6 +221,10 @@ export default function ToolsPage() {
                   const statusConfig = config.registration_status
                     ? REGISTRATION_STATUS_CONFIG[config.registration_status] ||
                       null
+                    : null;
+
+                  const authConfig = config.auth_status
+                    ? AUTH_STATUS_CONFIG[config.auth_status] || null
                     : null;
 
                   const healthConfig = config.health_status
@@ -262,6 +268,22 @@ export default function ToolsPage() {
                           >
                             {statusConfig.icon}
                             {statusConfig.label}
+                          </Badge>
+                        ) : (
+                          <span className="text-sm text-slate-400">-</span>
+                        )}
+                      </TableCell>
+                      <TableCell className="text-center">
+                        {authConfig ? (
+                          <Badge
+                            variant={authConfig.variant}
+                            className={cn(
+                              "flex items-center gap-1 w-fit mx-auto",
+                              authConfig.className
+                            )}
+                          >
+                            {authConfig.icon}
+                            {authConfig.label}
                           </Badge>
                         ) : (
                           <span className="text-sm text-slate-400">-</span>
