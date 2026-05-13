@@ -1462,7 +1462,7 @@ export interface components {
              * Config Name
              * @description 설정 이름
              */
-            config_name: string;
+            tool_id?: number | null;
             /**
              * Registration Status
              * @description 등록 상태
