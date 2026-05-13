@@ -1287,7 +1287,7 @@ export interface components {
         };
         /**
          * UserConfigDetailDTO
-         * @description 사용자 설정 상세 정보 DTO.
+         * @description 사용자 설정 상세 정보 DTO. v0.9.12 Phase 9 — 3축 기반 상태 관리 (registration_status, auth_status, health_status).
          */
         UserConfigDetailDTO: {
             /**
@@ -1321,10 +1321,21 @@ export interface components {
              */
             registration_status?: string | null;
             /**
+             * Auth Status
+             * @description 인증 상태 ('authenticated' / 'unauthenticated' / 'unknown' / None). v0.9.12 Phase 9 3축 기반 상태 관리.
+             */
+            auth_status?: string | null;
+            /**
              * Health Status
              * @description 헬스 상태
              */
             health_status?: string | null;
+            /**
+             * Last Health Check
+             * Format: date-time
+             * @description 마지막 헬스체크 시각 — 성공/실패 무관 매 probe 마다 갱신.
+             */
+            last_health_check?: string | null;
             /**
              * Has Registry Api Key
              * @description v0.9.11 Registry API 키 (api_key_encrypted) 등록 여부. 값 자체는 노출하지 않음 — 관리자가 키 등록 여부만 확인.
@@ -1424,7 +1435,7 @@ export interface components {
         };
         /**
          * UserConfigSummaryDTO
-         * @description 사용자 설정 요약 정보 DTO.
+         * @description 사용자 설정 요약 정보 DTO. v0.9.12 Phase 9 — 3축 기반 상태 관리 (registration_status, auth_status, health_status).
          */
         UserConfigSummaryDTO: {
             /**
@@ -1457,6 +1468,11 @@ export interface components {
              * @description 등록 상태
              */
             registration_status?: string | null;
+            /**
+             * Auth Status
+             * @description 인증 상태 ('authenticated' / 'unauthenticated' / 'unknown' / None). v0.9.12 Phase 9 3축 기반 상태 관리.
+             */
+            auth_status?: string | null;
             /**
              * Health Status
              * @description 헬스 상태
