@@ -42,6 +42,7 @@ import JsonView from "@uiw/react-json-view";
 import {
   REGISTRATION_STATUS_CONFIG,
   HEALTH_STATUS_CONFIG,
+  AUTH_STATUS_CONFIG,
 } from "../../_constants/registrationStatusConfigs";
 import { cn } from "@/shared/lib/utils";
 import { useDeleteUserConfig } from "../_hooks/useDeleteUserConfig";
@@ -80,6 +81,12 @@ function ToolPage({ config }: ToolPageProps) {
     config.registration_status &&
     REGISTRATION_STATUS_CONFIG[config.registration_status]
       ? REGISTRATION_STATUS_CONFIG[config.registration_status]
+      : null;
+
+  // 인증 상태 설정 (v0.9.12 Phase 9 - 3축 기반)
+  const authStatusConfig =
+    config.auth_status && AUTH_STATUS_CONFIG[config.auth_status]
+      ? AUTH_STATUS_CONFIG[config.auth_status]
       : null;
 
   // 헬스 상태 설정
@@ -232,6 +239,19 @@ function ToolPage({ config }: ToolPageProps) {
                       {registrationStatusConfig.label}
                     </Badge>
                   )}
+                  {/* 인증 상태 (v0.9.12 Phase 9 - 3축 기반) */}
+                  {authStatusConfig && (
+                    <Badge
+                      variant={authStatusConfig.variant}
+                      className={cn(
+                        "flex items-center gap-1",
+                        authStatusConfig.className
+                      )}
+                    >
+                      {authStatusConfig.icon}
+                      {authStatusConfig.label}
+                    </Badge>
+                  )}
                   {/* 헬스 상태 */}
                   {healthStatusConfig && (
                     <Badge
@@ -354,6 +374,32 @@ function ToolPage({ config }: ToolPageProps) {
                 </div>
               </div>
 
+              {/* Auth Status (v0.9.12 Phase 9 - 3축 기반) */}
+              <div className="space-y-2">
+                <div className="flex items-center gap-2 text-sm text-muted-foreground">
+                  <Shield className="h-4 w-4" />
+                  <span className="font-medium">인증 상태</span>
+                </div>
+                <div className="pl-6">
+                  {authStatusConfig ? (
+                    <Badge
+                      variant={authStatusConfig.variant}
+                      className={cn(
+                        "flex items-center gap-1 w-fit",
+                        authStatusConfig.className
+                      )}
+                    >
+                      {authStatusConfig.icon}
+                      {authStatusConfig.label}
+                    </Badge>
+                  ) : (
+                    <span className="text-sm text-muted-foreground">
+                      정보 없음
+                    </span>
+                  )}
+                </div>
+              </div>
+
               {/* Health Status */}
               <div className="space-y-2">
                 <div className="flex items-center gap-2 text-sm text-muted-foreground">
@@ -378,6 +424,19 @@ function ToolPage({ config }: ToolPageProps) {
                     </span>
                   )}
                 </div>
+              </div>
+
+              {/* Last Health Check */}
+              <div className="space-y-2">
+                <div className="flex items-center gap-2 text-sm text-muted-foreground">
+                  <Calendar className="h-4 w-4" />
+                  <span className="font-medium">마지막 헬스체크</span>
+                </div>
+                <p className="pl-6 text-sm">
+                  {config.last_health_check
+                    ? formatDate(config.last_health_check)
+                    : "정보 없음"}
+                </p>
               </div>
 
               {/* Endpoint URL */}
