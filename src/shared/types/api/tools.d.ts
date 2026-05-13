@@ -241,8 +241,11 @@ export interface paths {
          *     응답 필드:
          *       - status: ``ToolRegistrationStatus`` enum 값
          *       - checks.ssrf_check: 등록 시점에 URLValidator 통과 → 항상 ``passed``
-         *       - checks.passport_probe: ``active`` 면 ``passed`` / ``unhealthy`` 면
-         *         ``failed`` / ``pending_verification`` 면 ``pending``
+         *       - checks.passport_probe: **v0.9.12 Phase 9 — 3축 기반 매핑**
+         *         - ``passed`` ⇔ ``registration_status=ACTIVE AND auth_status=AUTHENTICATED
+         *           AND health_status=HEALTHY``
+         *         - ``pending`` ⇔ ``registration_status=PENDING_VERIFICATION``
+         *         - ``failed`` ⇔ 그 외 (401/403 unauthenticated / health unhealthy / DISABLED)
          *       - checks.discovery: P2-3 구현 전까지 항상 ``pending``
          *       - elapsed_seconds: ``registered_at`` 기준 경과 초
          */
@@ -345,7 +348,8 @@ export interface paths {
          *     - 소유자 / 존재 검증 (get_registration)
          *     - terminal state (deregistered) 거부 (409)
          *     - 결과는 DB 엔티티 필드 (health_status / last_health_check /
-         *       consecutive_failures 등) 에도 반영됨. 연속 3회 실패 시 UNHEALTHY 전이.
+         *       consecutive_failures 등) 에도 반영됨. v0.9.12 Phase 9 후 registration_status
+         *       전이는 없음 — health_status='unhealthy' 만 갱신되고 reader 가드가 라우팅 차단.
          */
         post: operations["manual_healthcheck_v1_mcp_tools_registrations__reg_id__healthcheck_post"];
         delete?: never;
@@ -728,12 +732,22 @@ export interface components {
          * HealthCheckResponse
          * @description POST /{reg_id}/healthcheck 응답 (v0.9.11 P2-5).
          *
-         *     즉시 헬스체크 실행 결과. Fields:
+         *     즉시 헬스체크 실행 결과.
+         *
+         *     v0.9.12 P9 정합 — PRD §5 복원:
+         *       ``ok = (ProbeOutcome.health == 'healthy')``
+         *       즉 서버가 401/403 정직 응답이면 ``ok=True`` (서버는 살아있음, 인증만 만료).
+         *       auth 만료는 응답의 ``http_status=401/403`` 또는 별도 ``auth_status`` 컬럼으로 확인.
+         *
+         *     Fields:
          *         registration_id: 등록 ID
-         *         ok: 2xx 응답 여부
-         *         http_status: 외부 서버 응답 코드 (네트워크 오류 시 None)
-         *         error: 실패 사유 메시지 (성공 시 None)
-         *         elapsed_ms: HTTP 왕복 시간 (ms)
+         *         ok: 서버 헬스 (PRD §5 정합 — v0.9.12 Phase 9 이후).
+         *             ``True`` ⇔ ``ProbeOutcome.health == 'healthy'``.
+         *             401/403 도 서버 정상 응답이므로 ``ok=True`` (auth 만료는 http_status 로 식별).
+         *         http_status: 외부 서버 응답 코드 (네트워크 오류 시 None). 401/403 인 경우 본 필드로 확인.
+         *         error: 실패 사유 메시지 (성공 시 None). reason 이 있으면 reason.value, 아니면
+         *             ``HTTP {status}`` 또는 ``'unknown'``.
+         *         elapsed_ms: HTTP 왕복 시간 (ms). _mcp_probe 의 initialize + tools/list 합산.
          */
         HealthCheckResponse: {
             /** Registration Id */
@@ -842,9 +856,24 @@ export interface components {
             auth_header_name?: string | null;
             /**
              * Registration Status
-             * @description 등록 상태 (pending_verification/active/unhealthy/disabled/deregistered)
+             * @description 등록 상태 (pending_verification/active/disabled/deregistered) — v0.9.12 Phase 9 후 ``unhealthy`` 제거. 헬스 실패는 별도 ``health_status`` 컬럼으로 분리하여 reader 가 (registration_status, auth_status, health_status) 3축으로 라우팅 가능 여부 판단.
              */
             registration_status?: string | null;
+            /**
+             * Auth Status
+             * @description 인증 상태 ('authenticated' / 'unauthenticated' / 'unknown' / None). agents 게이트가 (Phase 6+) 'authenticated' 만 통과시킬 결정 축. 'unauthenticated' 는 API 키 만료/무효 — 서버는 정상.
+             */
+            auth_status?: string | null;
+            /**
+             * Health Status
+             * @description 헬스 상태 ('healthy' / 'unhealthy' / 'unknown' / None). **운영 가이드**: auth_status='unauthenticated' 일 때 health_status='healthy' 가 정상 (서버 정상, 인증만 만료). 네트워크 점검 불요.
+             */
+            health_status?: string | null;
+            /**
+             * Last Health Check
+             * @description 마지막 헬스체크 시각 — 성공/실패 무관 매 probe 마다 갱신. last_discovery_at (도구 변경 시점만 갱신) 과 의미 분리.
+             */
+            last_health_check?: string | null;
             /**
              * Transport
              * @description MCP transport 유형 (server_config.transport 에서 파생, 기본 streamable_http)
@@ -863,7 +892,7 @@ export interface components {
             passport_verified_at?: string | null;
             /**
              * Last Discovery At
-             * @description 마지막 Tools Discovery 완료 시각
+             * @description 마지막 Tools Discovery 완료 시각 (도구가 실제로 변경된 시점)
              */
             last_discovery_at?: string | null;
             /**
@@ -893,6 +922,13 @@ export interface components {
              * @description 설정 마지막 업데이트 시간
              */
             updated_at: string;
+            /**
+             * Mcp Tools
+             * @description 외부 MCP 서버에서 발견된 도구 목록 (JSON-RPC tools/list 결과). 각 원소: ``{name, description, inputSchema}`` (MCP 표준). ``last_discovery_at`` 시점에 갱신. 도구 미발견 / probe 미완료 시 None.
+             */
+            mcp_tools?: {
+                [key: string]: unknown;
+            }[] | null;
         };
         /**
          * PaginatedUserConfigsDTO
@@ -984,6 +1020,13 @@ export interface components {
         /**
          * RegisterResponse
          * @description POST 응답 (202 Accepted).
+         *
+         *     ``warnings`` 는 등록 직후 fast pre-probe (best-effort, ~2.5s cap) 결과 중
+         *     실패/경고 메시지 목록. 등록 자체는 차단하지 않으며, 정식 검증은
+         *     ``verify_registration`` BackgroundTasks 의 Passport Probe (P2-2) 가 수행.
+         *     클라이언트는 WebSocket ``verification_completed`` 이벤트 또는
+         *     GET ``/registrations/{id}/verification-status`` 폴링으로 최종 결과를
+         *     확인해야 한다.
          */
         RegisterResponse: {
             /**
@@ -996,6 +1039,11 @@ export interface components {
              * @description 항상 'pending_verification' — Probe 검증은 P2-2
              */
             registration_status: string;
+            /**
+             * Warnings
+             * @description 등록 직후 fast pre-probe 경고 목록 (등록은 진행됨). 예: 도구 서버 무응답/타임아웃/HTTP 4xx-5xx. 정식 검증 결과는 비동기 Passport Probe + WS event 로 통지.
+             */
+            warnings?: string[];
         };
         /**
          * RegistrationDetail
@@ -1038,6 +1086,51 @@ export interface components {
             } | null;
             /** Template Archived */
             template_archived?: boolean | null;
+            /**
+             * Auth Status
+             * @description 인증 상태 — Frontend 의 '인증 만료 / 재발급 필요' 알림 근거.
+             *     - 'authenticated': API 키 유효 (tools/list 까지 통과)
+             *     - 'unauthenticated': API 키 만료 또는 무효. 서버는 정상 응답. PATCH /credential 로 키 재발급 후 자동 재검증.
+             *     - 'unknown': 검증 미완료 (pending_verification) 또는 initialize 만 통과 (tools/list 미진입). Phase 6+ agents 게이트는 authenticated 만 통과.
+             *     - None: legacy row (Phase 4 이전 등록). Phase 7 backfill 후 채워짐.
+             */
+            auth_status?: string | null;
+            /**
+             * Health Status
+             * @description 헬스 상태 — Frontend 의 '서버 다운' 알람 근거.
+             *     - 'healthy': initialize 200 + valid JSON-RPC
+             *     - 'unhealthy': 5xx / TIMEOUT / UNREACHABLE / TLS / PROTOCOL_ERROR
+             *     - 'unknown': 검증 미완료
+             *     - None: probe 미실행 (legacy row)
+             *     **운영 가이드**: auth_status='unauthenticated' 이면 health_status='healthy' 인 경우가 정상 (서버는 살아있으나 인증 만료). 이 경우 네트워크 점검 불요 — API 키 재발급으로 해결.
+             */
+            health_status?: string | null;
+            /**
+             * Error Details Parsed
+             * @description Phase 4 부터 채워지는 구조화 에러 메타 (JSON 직렬화 결과를 dict 로 파싱).
+             *     키:
+             *     - 'probe.http_status': 외부 응답 코드
+             *     - 'probe.reason': ProbeFailureReason (timeout/unreachable/tls_error/protocol_error/unknown)
+             *     - 'probe.elapsed_ms': 외부 호출 라운드트립
+             *     - 'probe.last_at': 마지막 probe 시각 (ISO 8601)
+             *     - 'vault_error': 채워졌으면 내부 vault/KMS 장애 → 외부 서버 점검 X, CREDENTIAL_VAULT_KEY 회전 이력 확인.
+             *     legacy row (raw string error) 이거나 error_details 없으면 None.
+             */
+            error_details_parsed?: {
+                [key: string]: unknown;
+            } | null;
+            /**
+             * Last Health Check
+             * @description 마지막 헬스체크 시각 — 매 probe (성공/실패 무관) 마다 갱신. last_discovery_at (도구가 실제로 변경된 시점만 갱신, Phase 4 후속 #1) 과 의미 분리. 'N시간 전 검증' 신선도 표시 / dashboard 알람 thresholding 용.
+             */
+            last_health_check?: string | null;
+            /**
+             * Mcp Tools
+             * @description 외부 MCP 서버에서 발견된 도구 목록 (JSON-RPC tools/list 결과). 각 원소: ``{name, description, inputSchema}`` (MCP 표준). ``last_discovery_at`` 시점에 갱신. 도구 미발견 / probe 미완료 시 None.
+             */
+            mcp_tools?: {
+                [key: string]: unknown;
+            }[] | null;
         };
         /**
          * RegistrationListItem
@@ -1056,6 +1149,21 @@ export interface components {
             tool_id?: number | null;
             /** Registered At */
             registered_at?: string | null;
+            /**
+             * Auth Status
+             * @description 인증 상태 — 'authenticated' / 'unauthenticated' / 'unknown' 또는 None (legacy row). PRD §3.4 매트릭스 참고. 자세한 운영 가이드는 RegistrationDetail.auth_status description.
+             */
+            auth_status?: string | null;
+            /**
+             * Health Status
+             * @description 헬스 상태 — 'healthy' / 'unhealthy' / 'unknown' 또는 None. v0.9.12 Phase 9: registration_status=ACTIVE + auth_status='unauthenticated' + health_status='healthy' 가 '인증 만료' (서버 정상). 네트워크 점검 불요.
+             */
+            health_status?: string | null;
+            /**
+             * Last Health Check
+             * @description 마지막 헬스체크 시각 — 목록에서 'N시간 전 검증' 표시용. 성공/실패 무관 매 probe 마다 갱신. last_discovery_at (도구 변경 시점만 갱신) 과 의미 분리.
+             */
+            last_health_check?: string | null;
         };
         /**
          * RegistrationListResponse
@@ -1085,43 +1193,55 @@ export interface components {
         };
         /**
          * RegistrationStatusSummaryDTO
-         * @description 사용자 설정 registration_status 집계 요약 DTO.
+         * @description 사용자 설정 등록/헬스 요약 DTO.
          *
          *     v0.9.11 registration 기반 — 이전 ``ContainerStatusSummaryDTO`` 대체.
+         *
+         *     ⚠️ v0.9.12 Phase 9 의미 변경 (이슈 A-6):
+         *         Phase 9 에서 ``ToolRegistrationStatus.UNHEALTHY`` 가 제거되어 ``health_status``
+         *         가 독립 직교 축이 되었음. 본 DTO 의 필드 의미가 다음과 같이 분리됨:
+         *
+         *         - **registration_status 분포 (배타)**: ``pending_verification + active + disabled
+         *           + deregistered = total``
+         *         - **health_status 직교 축 (배타 X)**: ``unhealthy`` 필드는 ``health_status='unhealthy'``
+         *           카운트로, 위 4개 합과 독립. ``active + unhealthy`` 가 total 보다 클 수 있음.
+         *
+         *         운영자는 두 축을 분리 해석해야 함. 향후 별도 ``HealthStatusSummaryDTO`` 로
+         *         명시 분리 예정 — 본 phase 는 BC 보존 위해 필드 명명 유지.
          */
         RegistrationStatusSummaryDTO: {
             /**
              * Total
-             * @description 전체 설정 수
+             * @description registration_status 분포 전체 합계 — pending_verification + active + disabled + deregistered.
              */
             total: number;
             /**
              * Pending Verification
-             * @description 검증 대기 수
+             * @description 검증 대기 (registration_status='pending_verification')
              * @default 0
              */
             pending_verification: number;
             /**
              * Active
-             * @description 활성 수
+             * @description 활성 (registration_status='active')
              * @default 0
              */
             active: number;
             /**
              * Unhealthy
-             * @description 헬스 체크 실패 수
+             * @description [v0.9.12 Phase 9 변경] 헬스 체크 실패 수 — health_status='unhealthy' 카운트. registration_status 와 직교 축이라 active/disabled 와 배타적이지 않으며, ``total = active+pending+disabled+deregistered`` 합계와 ``unhealthy`` 는 별도 의미. 운영 해석 시 두 축 분리 필요.
              * @default 0
              */
             unhealthy: number;
             /**
              * Disabled
-             * @description 비활성화 수
+             * @description 비활성화 (registration_status='disabled')
              * @default 0
              */
             disabled: number;
             /**
              * Deregistered
-             * @description 등록 해제 수
+             * @description 등록 해제 (registration_status='deregistered')
              * @default 0
              */
             deregistered: number;
@@ -1376,15 +1496,21 @@ export interface components {
         };
         /**
          * VerificationStatusResponse
-         * @description GET /{reg_id}/verification-status 응답 (v0.9.11 P2-2).
+         * @description GET /{reg_id}/verification-status 응답 (v0.9.11 P2-2, v0.9.12 P9 정합).
          *
          *     Fields:
          *         registration_id: 등록 ID
          *         status: ``ToolRegistrationStatus`` enum 값 (pending_verification /
-         *             active / unhealthy / disabled / deregistered)
+         *             active / disabled / deregistered) — v0.9.12 Phase 9 후 unhealthy 제거.
+         *             헬스 실패는 별도 ``health_status`` 컬럼으로 분리.
          *         checks: 단계별 검증 상태 — ``{"ssrf_check", "passport_probe", "discovery"}``.
          *             각 값은 ``passed`` / ``failed`` / ``pending``.
-         *         error_code: 실패 시 ``ProbeFailureReason`` 또는 구체 에러 코드 (선택)
+         *             v0.9.12 Phase 9 후 ``passport_probe`` 매핑:
+         *               - ``passed`` ⇔ registration_status=ACTIVE AND auth_status=AUTHENTICATED AND health_status=HEALTHY
+         *               - ``pending`` ⇔ registration_status=PENDING_VERIFICATION
+         *               - ``failed`` ⇔ 그 외 (401/403 unauthenticated / health unhealthy / DISABLED / DEREGISTERED)
+         *         error_code: 실패/대기 시 ``ProbeFailureReason`` 또는 구체 에러 코드 (선택).
+         *             401/403 인 경우 ``UNAUTHENTICATED``. vault decrypt 실패 시 ``VAULT_DECRYPT_FAILURE``.
          *         elapsed_seconds: ``registered_at`` 기준 경과 시간
          */
         VerificationStatusResponse: {
